@@ -1,98 +1,92 @@
 import asyncio
 import json
 import os
-import sqlite3
-from datetime import datetime
+import subprocess
+import sys
 
-from aiogram import Bot, Dispatcher, types
+from aiogram import Bot, Dispatcher
 from aiogram.filters import Command
-from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
-
-from avito_sdk import AvitoClient  # Импортируем синхронный клиент
+from aiogram.types import Message
+from avito_sdk import AvitoClient
 
 # --- НАСТРОЙКИ ---
-BOT_TOKEN = "9265363862:AAE7PadnfGbrMMlFVNAc-xLGku1VCAeMckw"  # Замени на свой токен
-DB_PATH = "avito_monitor.db"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9265363862:AAE7PadnfGbrMMlFVNAc-xLGku1VCAeMckw")
+DB_FILE = "searches.json"
 
-# Инициализация бота и диспетчера
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# --- РАБОТА С БАЗОЙ ДАННЫХ ---
-def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS searches (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            search_url TEXT UNIQUE,
-            last_seen_id INTEGER DEFAULT 0
-        )
-    """)
-    conn.commit()
-    conn.close()
+def load_db():
+    if os.path.exists(DB_FILE):
+        with open(DB_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
 
-def add_search(user_id: int, search_url: str):
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    try:
-        cur.execute("INSERT INTO searches (user_id, search_url) VALUES (?, ?)", (user_id, search_url))
-        conn.commit()
-        return True
-    except sqlite3.IntegrityError:
-        return False  # Такой поиск уже есть
-    finally:
-        conn.close()
+def save_db(data):
+    with open(DB_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
-def get_all_searches():
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    cur.execute("SELECT id, user_id, search_url, last_seen_id FROM searches")
-    searches = cur.fetchall()
-    conn.close()
-    return searches
+# --- ОБРАБОТЧИКИ КОМАНД ---
+@dp.message(Command("start"))
+async def cmd_start(message: Message):
+    await message.answer(
+        "Привет! Я бот для мониторинга Авито.\n\n"
+        "Отправь мне ссылку на поисковую выдачу, и я буду присылать новые объявления."
+    )
 
-def update_last_seen_id(search_id: int, new_id: int):
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    cur.execute("UPDATE searches SET last_seen_id = ? WHERE id = ?", (new_id, search_id))
-    conn.commit()
-    conn.close()
+@dp.message()
+async def handle_url(message: Message):
+    text = message.text
+    if "avito.ru" in text and ("http://" in text or "https://" in text):
+        db = load_db()
+        user_id = str(message.from_user.id)
+        
+        if user_id not in db:
+            db[user_id] = []
+            
+        if text in db[user_id]:
+            await message.answer("⚠️ Ты уже следишь за этой ссылкой.")
+            return
+            
+        db[user_id].append({"url": text, "last_seen_id": 0})
+        save_db(db)
+        await message.answer(f"✅ Принято! Начинаю следить: {text}")
+    else:
+        await message.answer("Пожалуйста, отправь мне ссылку на поиск с Авито.")
 
-# --- ОСНОВНАЯ ЛОГИКА МОНИТОРИНГА ---
-async def monitor_avito():
-    print("🚀 Запущен фоновый мониторинг Авито...")
-    client = AvitoClient()  # Создаём клиент для парсинга
+# --- ЛОГИКА ПРОВЕРКИ АВИТО ---
+async def check_avito():
+    db = load_db()
+    if not db:
+        print("Нет сохраненных поисков.")
+        return
 
-    while True:
-        searches = get_all_searches()
-        for search_id, user_id, search_url, last_seen_id in searches:
+    client = AvitoClient()
+    db_updated = False
+
+    for user_id, searches in db.items():
+        for search in searches:
+            url = search["url"]
+            last_seen_id = search["last_seen_id"]
+            
             try:
-                print(f"🔍 Проверяю: {search_url} (последний ID: {last_seen_id})")
-                # Ищем объявления по сохранённой ссылке
-                # limit=5 означает, что мы будем проверять только 5 самых новых объявлений
-                                try:
-                    # Выполняем синхронный поиск в отдельном потоке с таймаутом 15 секунд
+                print(f"🔍 Проверяю: {url}")
+                # Выполняем синхронный поиск в отдельном потоке с таймаутом 15 секунд
+                try:
                     items = await asyncio.wait_for(
                         asyncio.to_thread(client.search_by_url, url, limit=5),
                         timeout=15.0
                     )
                 except asyncio.TimeoutError:
                     print(f"⏳ Таймаут (15 сек) при проверке {url}. Авито блокирует IP.")
-                    continue 
-
+                    continue
+                
                 if not items:
                     continue
 
-                new_items_found = False
                 max_id_in_batch = last_seen_id
-
-                # Обрабатываем объявления от новых к старым
-                for item in reversed(items): # reversed, чтобы самые новые были в конце
+                for item in reversed(items):
                     if item.id > last_seen_id:
-                        # Нашли новое объявление!
-                        new_items_found = True
                         message = (
                             f"🎉 *Новое объявление!*\n\n"
                             f"*{item.title}*\n"
@@ -100,47 +94,43 @@ async def monitor_avito():
                             f"📍 {item.location}\n"
                             f"🔗 [Открыть на Авито]({item.url})"
                         )
-                        await bot.send_message(user_id, message, parse_mode="Markdown", disable_web_page_preview=True)
+                        await bot.send_message(int(user_id), message, parse_mode="Markdown", disable_web_page_preview=True)
                         max_id_in_batch = max(max_id_in_batch, item.id)
-
-                if new_items_found:
-                    update_last_seen_id(search_id, max_id_in_batch)
+                        db_updated = True
+                
+                search["last_seen_id"] = max_id_in_batch
 
             except Exception as e:
-                print(f"❌ Ошибка при проверке {search_url}: {e}")
+                print(f"❌ Ошибка при проверке {url}: {e}")
 
-        # Пауза между проверками всех поисков (например, 5 минут)
-        await asyncio.sleep(300) 
+    if db_updated:
+        save_db(db)
+        print("💾 База обновлена.")
 
-# --- ОБРАБОТЧИКИ КОМАНД БОТА ---
-@dp.message(Command("start"))
-async def cmd_start(message: Message):
-    await message.answer(
-        "Привет! Я бот для мониторинга новых объявлений на Авито.\n\n"
-        "Просто отправь мне ссылку на поисковую выдачу с Авито, и я начну следить за новыми объявлениями по этому запросу.\n\n"
-        "Например: `https://www.avito.ru/moskva/telefony?q=iphone+13`"
-    )
-
-@dp.message()
-async def handle_url(message: Message):
-    text = message.text
-    if "avito.ru" in text and ("http://" in text or "https://" in text):
-        # Пользователь прислал ссылку
-        if add_search(message.from_user.id, text):
-            await message.answer(f"✅ Принято! Начинаю следить за новыми объявлениями по этой ссылке: {text}")
-        else:
-            await message.answer("⚠️ Ты уже следишь за этой ссылкой.")
-    else:
-        await message.answer("Пожалуйста, отправь мне ссылку на поиск с Авито. Например, скопируй ссылку из адресной строки браузера.")
-
-# --- ЗАПУСК ---
+# --- ГЛАВНЫЙ ЗАПУСК ---
 async def main():
-    init_db()
-    # Запускаем фоновый мониторинг
-    asyncio.create_task(monitor_avito())
-    # Запускаем бота
-    print("✅ Бот запущен. Для остановки нажми Ctrl+C")
-    await dp.start_polling(bot)
+    print("⏳ Бот просыпается...")
+    
+    try:
+        polling_task = asyncio.create_task(dp.start_polling(bot, polling_timeout=5))
+        await asyncio.sleep(40)
+        polling_task.cancel()
+    except Exception as e:
+        print(f"Ошибка при чтении сообщений: {e}")
+
+    print("🚀 Начинаю проверку Авито...")
+    await check_avito()
+
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        print("📤 Сохраняю базу в GitHub...")
+        subprocess.run(["git", "config", "--global", "user.name", "GitHub Action"])
+        subprocess.run(["git", "config", "--global", "user.email", "action@github.com"])
+        subprocess.run(["git", "add", DB_FILE])
+        subprocess.run(["git", "commit", "-m", "Автообновление базы Авито [skip ci]"])
+        subprocess.run(["git", "push"])
+
+    print("💤 Бот завершил работу. Засыпаю.")
+    sys.exit(0)
 
 if __name__ == "__main__":
     asyncio.run(main())
