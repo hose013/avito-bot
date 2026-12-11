@@ -72,7 +72,15 @@ async def monitor_avito():
                 print(f"🔍 Проверяю: {search_url} (последний ID: {last_seen_id})")
                 # Ищем объявления по сохранённой ссылке
                 # limit=5 означает, что мы будем проверять только 5 самых новых объявлений
-                items = client.search_by_url(search_url, limit=5) 
+                                try:
+                    # Выполняем синхронный поиск в отдельном потоке с таймаутом 15 секунд
+                    items = await asyncio.wait_for(
+                        asyncio.to_thread(client.search_by_url, url, limit=5),
+                        timeout=15.0
+                    )
+                except asyncio.TimeoutError:
+                    print(f"⏳ Таймаут (15 сек) при проверке {url}. Авито блокирует IP.")
+                    continue 
 
                 if not items:
                     continue
