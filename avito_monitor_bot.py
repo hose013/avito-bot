@@ -11,7 +11,7 @@ from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from avito_sdk import AvitoClient  # Импортируем синхронный клиент
 
 # --- НАСТРОЙКИ ---
-BOT_TOKEN = "ТВОЙ_ТОКЕН_ОТ_BOTFATHER"  # Замени на свой токен
+BOT_TOKEN = "9265363862:AAE7PadnfGbrMMlFVNAc-xLGku1VCAeMckw"  # Замени на свой токен
 DB_PATH = "avito_monitor.db"
 
 # Инициализация бота и диспетчера
