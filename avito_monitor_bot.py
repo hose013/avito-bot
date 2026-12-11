@@ -71,10 +71,13 @@ async def check_avito():
             
             try:
                 print(f"🔍 Проверяю: {url}")
-                # Выполняем синхронный поиск в отдельном потоке с таймаутом 15 секунд
+                                # Выполняем синхронный поиск в отдельном потоке с таймаутом 15 секунд
                 try:
+                    # Заменяем мобильную ссылку на обычную, если пользователь скинул m.avito.ru
+                    clean_url = url.replace("m.avito.ru", "www.avito.ru")
+                    
                     items = await asyncio.wait_for(
-                        asyncio.to_thread(client.search_by_url, url, limit=5),
+                        asyncio.to_thread(client.get_items, url=clean_url, limit=5),
                         timeout=15.0
                     )
                 except asyncio.TimeoutError:
