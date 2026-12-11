@@ -8,6 +8,8 @@ on:
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 2  # <--- УБИВАЕМ БОТА, ЕСЛИ ОН РАБОТАЕТ ДОЛЬШЕ 2 МИНУТ
+
 
     steps:
       - name: Копируем файлы репозитория
