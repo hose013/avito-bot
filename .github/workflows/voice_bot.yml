@@ -1,0 +1,29 @@
+name: Voice Transcriber Bot
+
+on:
+  schedule:
+    - cron: '*/10 * * * *' # Запуск каждые 10 минут
+  workflow_dispatch:
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5 # Даем 5 минут, так как модель нужно скачать и загрузить
+
+    steps:
+      - name: Копируем файлы
+        uses: actions/checkout@v4
+
+      - name: Устанавливаем Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Устанавливаем библиотеки
+        run: |
+          pip install -r requirements.txt
+
+      - name: Запускаем бота
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: python voice_bot.py
