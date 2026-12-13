@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Сжиматель фото</title>
+    
+    <!-- Настройки для установки на iPhone -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Сжиматель">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/3342/3342139.png">
+
+    <style>
+        :root { --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --accent: #3b82f6; --accent-hover: #2563eb; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg); color: var(--text); padding: 20px; padding-top: env(safe-area-inset-top, 20px);
+            display: flex; flex-direction: column; align-items: center;
+        }
+        h1 { font-size: 1.5rem; margin-bottom: 5px; text-align: center; }
+        p.subtitle { color: #64748b; font-size: 0.9rem; margin-top: 0; margin-bottom: 20px; text-align: center; }
+        
+        .card {
+            background: var(--card); border-radius: 20px; padding: 20px; width: 100%; max-width: 400px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); margin-bottom: 15px;
+        }
+        
+        /* Кнопка выбора файла */
+        .upload-btn {
+            display: block; width: 100%; padding: 15px; background: var(--accent); color: white;
+            text-align: center; border-radius: 12px; font-weight: 600; font-size: 1rem;
+            cursor: pointer; transition: background 0.2s;
+        }
+        .upload-btn:active { background: var(--accent-hover); }
+        input[type="file"] { display: none; }
+
+        /* Превью */
+        .preview-container {
+            width: 100%; height: 200px; background: #e2e8f0; border-radius: 12px; margin-bottom: 15px;
+            display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+        }
+        .preview-container img { max-width: 100%; max-height: 100%; object-fit: contain; }
+        .empty-text { color: #94a3b8; font-size: 0.9rem; }
+
+        /* Настройки */
+        .settings { margin-bottom: 15px; }
+        .settings label { display: flex; justify-content: space-between; font-size: 0.9rem; font-weight: 600; margin-bottom: 8px; }
+        input[type="range"] { width: 100%; accent-color: var(--accent); }
+        
+        .stats { display: flex; justify-content: space-between; margin-top: 10px; font-size: 0.9rem; color: #475569; }
+        .stats b { color: var(--text); }
+
+        /* Кнопка скачивания */
+        .download-btn {
+            display: none; width: 100%; padding: 15px; background: #10b981; color: white;
+            text-align: center; border-radius: 12px; font-weight: 600; font-size: 1rem;
+            text-decoration: none; cursor: pointer; margin-top: 15px;
+        }
+        .download-btn:active { background: #059669; }
+    </style>
+</head>
+<body>
+
+    <h1>Сжиматель фото</h1>
+    <p class="subtitle">Работает прямо в телефоне. Без загрузки на сервер.</p>
+
+    <div class="card">
+        <label for="file-input" class="upload-btn">Выбрать фото</label>
+        <input type="file" id="file-input" accept="image/*">
+
+        <div class="preview-container" id="preview-box">
+            <span class="empty-text">Фото не выбрано</span>
+        </div>
+
+        <div class="settings" id="settings-box" style="display: none;">
+            <label>
+                <span>Качество (размер)</span>
+                <span id="quality-val">80%</span>
+            </label>
+            <input type="range" id="quality-slider" min="10" max="100" value="80">
+            
+            <div class="stats">
+                <span>Оригинал: <b id="orig-size">0 KB</b></span>
+                <span>Результат: <b id="new-size">0 KB</b></span>
+            </div>
+        </div>
+
+        <a href="#" class="download-btn" id="download-link" download="compressed.jpg">Скачать сжатое фото</a>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('file-input');
+        const previewBox = document.getElementById('preview-box');
+        const settingsBox = document.getElementById('settings-box');
+        const qualitySlider = document.getElementById('quality-slider');
+        const qualityVal = document.getElementById('quality-val');
+        const origSizeText = document.getElementById('orig-size');
+        const newSizeText = document.getElementById('new-size');
+        const downloadLink = document.getElementById('download-link');
+
+        let originalImage = new Image();
+        let originalFileSize = 0;
+
+        // Функция форматирования размера
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        // Обработка выбора файла
+        fileInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            originalFileSize = file.size;
+            origSizeText.textContent = formatBytes(originalFileSize);
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                originalImage.onload = function() {
+                    previewBox.innerHTML = '';
+                    const imgElement = document.createElement('img');
+                    imgElement.src = event.target.result;
+                    previewBox.appendChild(imgElement);
+                    
+                    settingsBox.style.display = 'block';
+                    downloadLink.style.display = 'block';
+                    compressImage(); // Сразу сжимаем
+                };
+                originalImage.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Обработка ползунка
+        qualitySlider.addEventListener('input', function() {
+            qualityVal.textContent = this.value + '%';
+            compressImage();
+        });
+
+        // Главная функция сжатия
+        function compressImage() {
+            if (!originalImage.src) return;
+
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+
+            // Уменьшаем размер картинки, если она гигантская (максимум 2500px по длинной стороне)
+            const MAX_SIZE = 2500;
+            let width = originalImage.width;
+            let height = originalImage.height;
+
+            if (width > MAX_SIZE || height > MAX_SIZE) {
+                if (width > height) {
+                    height *= MAX_SIZE / width;
+                    width = MAX_SIZE;
+                } else {
+                    width *= MAX_SIZE / height;
+                    height = MAX_SIZE;
+                }
+            }
+
+            canvas.width = width;
+            canvas.height = height;
+
+            // Рисуем изображение на холсте
+            ctx.drawImage(originalImage, 0, 0, width, height);
+
+            // Конвертируем в JPEG с выбранным качеством
+            const quality = qualitySlider.value / 100;
+            
+            canvas.toBlob(function(blob) {
+                newSizeText.textContent = formatBytes(blob.size);
+                
+                // Создаем ссылку для скачивания
+                const url = URL.createObjectURL(blob);
+                downloadLink.href = url;
+                
+                // Если картинка была PNG с прозрачностью, она станет JPEG с белым фоном
+                downloadLink.download = `compressed_${qualitySlider.value}.jpg`;
+            }, 'image/jpeg', quality);
+        }
+    </script>
+</body>
+</html>
